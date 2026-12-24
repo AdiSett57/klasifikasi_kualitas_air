@@ -5,7 +5,7 @@
 #
 # Simpan dataset_water_quality.csv di folder latihan yang sama dengan file ini.
 # Buka terminal pada folder tersebut, kemudian jalankan:
-# python pertemuan_6_pandas_eda_preprocessing.py
+# python pertemuan_06_pandas_eda_preprocessing.py
 #
 # Alur:
 # 1. Pemeriksaan struktur dan kualitas data.
@@ -39,18 +39,11 @@ SKALA = 'none'              # 'none', 'minmax', atau 'standard'
 # -----------------------------------------------------------------------------------------------------
 # 1. Data Preparation: baca dan periksa kualitas dataset
 
-try:
-    df_asli = pd.read_csv(CSV_PATH)
-except FileNotFoundError:
-    raise SystemExit('CSV tidak ditemukan. Jalankan Python dari folder yang berisi dataset_water_quality.csv.')
+df_asli = pd.read_csv(CSV_PATH)
 
 kolom_wajib = FITUR + [TARGET]
-kolom_kurang = [c for c in kolom_wajib if c not in df_asli.columns]
-if kolom_kurang:
-    raise ValueError(f'Kolom tidak ditemukan: {kolom_kurang}')
-
 # Gunakan kolom yang diketahui dari soal. Index/ID tambahan tidak otomatis
-# menjadi fitur prediksi.
+# menjadi fitur prediksi. Nama kolom yang salah memunculkan KeyError.
 df = df_asli[kolom_wajib].copy()
 
 print('1. PEMERIKSAAN DATA AWAL')
@@ -130,35 +123,24 @@ print('________________________________________________\n')
 # Rumus jumlah testing untuk kelas k:
 #     n_test_k = round(n_k * test_ratio)
 # Pembulatan per kelas dapat membuat rasio total sedikit berbeda.
-# Minimal satu sampel training dan satu testing untuk setiap kelas pada contoh ini.
 
 def stratified_split(data, target, test_ratio=0.2, seed=42):
-    if not 0 < test_ratio < 1:
-        raise ValueError('test_ratio harus di antara 0 dan 1.')
-
     rng = np.random.default_rng(seed)
-    posisi_train = []
-    posisi_test = []
     label = data[target].to_numpy()
+    train, test = [], []
 
     for kelas in np.unique(label):
-        posisi = np.flatnonzero(label == kelas)
+        posisi = rng.permutation(np.flatnonzero(label == kelas))
         if len(posisi) < 2:
-            raise ValueError(f'Kelas {kelas} terlalu sedikit untuk split ini.')
+            raise ValueError('Setiap kelas memerlukan minimal dua baris.')
+        # Minimal satu baris tiap kelas di training maupun testing.
+        n_test = max(1, min(round(len(posisi) * test_ratio), len(posisi) - 1))
+        test += list(posisi[:n_test])
+        train += list(posisi[n_test:])
 
-        posisi = rng.permutation(posisi)
-        n_test = int(round(len(posisi) * test_ratio))
-        n_test = max(1, min(n_test, len(posisi) - 1))
-
-        posisi_test.extend(posisi[:n_test])
-        posisi_train.extend(posisi[n_test:])
-
-    # Acak lagi agar baris tidak berkelompok menurut urutan kelas.
-    posisi_train = rng.permutation(posisi_train)
-    posisi_test = rng.permutation(posisi_test)
-
-    # iloc menerima posisi integer, sehingga X dan y tetap berada pada baris sama.
-    return data.iloc[posisi_train].copy(), data.iloc[posisi_test].copy()
+    # Acak lagi agar baris tidak berkelompok menurut kelas.
+    # iloc memakai posisi integer, sehingga X dan y tetap pada baris yang sama.
+    return data.iloc[rng.permutation(train)], data.iloc[rng.permutation(test)]
 
 
 train, test = stratified_split(df, TARGET, TEST_RATIO, SEED)
@@ -249,16 +231,6 @@ y_test = test[TARGET].copy()
 print('5. MISSING VALUE')
 print('Missing training sebelum imputasi:\n', X_train.isna().sum())
 print('Missing testing sebelum imputasi:\n', X_test.isna().sum())
-
-# Jika semua nilai fitur training kosong, median tidak dapat dipelajari.
-# Hapus fitur tersebut dari kedua subset atau pilih metode yang disetujui juri.
-fitur_kosong = X_train.columns[X_train.isna().all()].tolist()
-if fitur_kosong:
-    X_train = X_train.drop(columns=fitur_kosong)
-    X_test = X_test.drop(columns=fitur_kosong)
-
-if X_train.shape[1] == 0:
-    raise ValueError('Tidak ada fitur yang dapat digunakan.')
 
 median_train = X_train.median()
 X_train = X_train.fillna(median_train)
@@ -358,24 +330,19 @@ print('________________________________________________\n')
 # Jangan menyimpulkan fitur ini pasti meningkatkan akurasi atau menjadi standar
 # kelayakan ikan. Bandingkan hasil model dengan validation jika ingin memakainya.
 
-if 'pH' in X_train.columns:
-    contoh_engineering = X_train['pH'].sub(7).abs()
-    print('8. FEATURE ENGINEERING / SELECTION')
-    print('Contoh kandidat fitur abs(pH-7), lima nilai:')
-    print(contoh_engineering.head())
-    print('Kandidat tidak ditambahkan ke fitur model secara default.')
+contoh_engineering = X_train['pH'].sub(7).abs()
+print('8. FEATURE ENGINEERING / SELECTION')
+print('Contoh kandidat fitur abs(pH-7), lima nilai:')
+print(contoh_engineering.head())
+print('Kandidat tidak ditambahkan ke fitur model secara default.')
 
 # Fitur konstan di training tidak bisa menghasilkan pemisahan dua cabang.
+# Kolom yang seluruhnya kosong juga terhitung konstan.
 # Hapus berdasarkan training saja, lalu terapkan pilihan kolom yang sama ke test.
 fitur_konstan = X_train.columns[X_train.nunique() <= 1].tolist()
-fitur_terpilih = [c for c in X_train.columns if c not in fitur_konstan]
-
-if not fitur_terpilih:
-    raise ValueError('Semua fitur konstan; tidak ada fitur valid untuk model.')
-
-X_train = X_train[fitur_terpilih].copy()
-X_test = X_test[fitur_terpilih].copy()
-print('Fitur kosong training:', fitur_kosong)
+X_train = X_train.drop(columns=fitur_konstan)
+X_test = X_test.drop(columns=fitur_konstan)
+fitur_terpilih = X_train.columns.tolist()
 print('Fitur konstan training:', fitur_konstan)
 print('Fitur terpilih:', fitur_terpilih)
 
@@ -426,24 +393,13 @@ print('________________________________________________\n')
 # meningkatkan F1-score dan dapat meningkatkan overfitting.
 # Untuk Decision Tree, class weighting juga dapat dipertimbangkan kemudian.
 
-def contoh_oversampling(train_x, train_y, seed=42):
-    rng = np.random.default_rng(seed)
-    label = train_y.to_numpy()
-    kelas, jumlah = np.unique(label, return_counts=True)
-    n_maks = jumlah.max()
-    posisi = []
+# sample(replace=True) mengambil ulang baris kelas yang jumlahnya kurang.
+jumlah = y_train.value_counts()
+tambahan = [y_train[y_train == k].sample(jumlah.max() - n, replace=True, random_state=SEED)
+            for k, n in jumlah.items()]
+posisi = pd.concat([y_train, *tambahan]).index
+X_demo_balance, y_demo_balance = X_train.loc[posisi], y_train.loc[posisi]
 
-    for k, n in zip(kelas, jumlah):
-        kandidat = np.flatnonzero(label == k)
-        posisi.extend(kandidat)
-        posisi.extend(rng.choice(kandidat, size=n_maks - n, replace=True))
-
-    posisi = rng.permutation(posisi)
-    return (train_x.iloc[posisi].reset_index(drop=True),
-            train_y.iloc[posisi].reset_index(drop=True))
-
-
-X_demo_balance, y_demo_balance = contoh_oversampling(X_train, y_train, SEED)
 print('10. IMBALANCE (CONTOH, BUKAN DEFAULT MODEL)')
 print('Sebelum:', y_train.value_counts().sort_index().to_dict())
 print('Contoh setelah oversampling:', y_demo_balance.value_counts().sort_index().to_dict())
@@ -453,29 +409,18 @@ print('________________________________________________\n')
 
 # -----------------------------------------------------------------------------------------------------
 # 11. Validasi Data Akhir
-# Periksa beberapa hal sebelum memanggil model:
-# - Feature/label berpasangan, jumlah baris sama.
-# - Kolom training/test identik dan urutannya sama.
-# - Tidak ada missing/infinity; target hanya 0 atau 1.
-# - Index training/test tidak bertumpang tindih.
-# - Dataset asli tidak ditimpa.
+# Periksa dua hal sebelum memanggil model:
+# - Tidak ada missing/infinity pada fitur.
+# - Tidak ada baris yang hilang atau bertambah setelah split.
+# Dataset asli tidak ditimpa.
 
-assert X_train.index.equals(y_train.index)
-assert X_test.index.equals(y_test.index)
-assert X_train.columns.equals(X_test.columns)
-assert TARGET not in X_train.columns
-assert len(X_train.index.intersection(X_test.index)) == 0
-assert len(X_train) + len(X_test) == len(df)
-assert X_train.notna().all().all()
-assert X_test.notna().all().all()
-
-X_train_np = X_train.to_numpy(dtype=float, copy=True)
-X_test_np = X_test.to_numpy(dtype=float, copy=True)
-y_train_np = y_train.to_numpy(dtype=int, copy=True)
-y_test_np = y_test.to_numpy(dtype=int, copy=True)
+X_train_np = X_train.to_numpy(dtype=float)
+X_test_np = X_test.to_numpy(dtype=float)
+y_train_np = y_train.to_numpy(dtype=int)
+y_test_np = y_test.to_numpy(dtype=int)
 
 assert np.isfinite(X_train_np).all() and np.isfinite(X_test_np).all()
-assert np.isin(y_train_np, [0, 1]).all() and np.isin(y_test_np, [0, 1]).all()
+assert len(X_train_np) + len(X_test_np) == len(df)
 
 print('11. DATA SIAP UNTUK MACHINE LEARNING')
 print('X_train:', X_train_np.shape)

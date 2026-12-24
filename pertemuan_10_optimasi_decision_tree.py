@@ -89,24 +89,12 @@ GRID_MIN_LEAF = [1, 5, 10]
 # Gain = I_parent - weighted impurity.
 
 def impurity_dari_jumlah(n0, n1, criterion):
-    total = np.asarray(n0) + np.asarray(n1)
-
-    if criterion not in ('gini', 'entropy'):
-        raise ValueError('Kriteria tidak dikenal.')
-
-    # where menjaga pembagian aman jika total=0.
-    p1 = np.divide(n1, total, out=np.zeros_like(total, dtype=float), where=total > 0)
-    p0 = np.divide(n0, total, out=np.zeros_like(total, dtype=float), where=total > 0)
-
+    # n0, n1 = jumlah label 0 dan 1; boleh angka atau array (satu per kandidat split).
+    p0, p1 = n0 / (n0 + n1), n1 / (n0 + n1)
     if criterion == 'gini':
-        return np.where(total > 0, 1 - p0**2 - p1**2, 0.0)
-
-    # Konvensi matematika: 0*log2(0)=0; jangan menghitung log2 pada p=0.
-    log0 = np.zeros_like(p0)
-    log1 = np.zeros_like(p1)
-    np.log2(p0, out=log0, where=p0 > 0)
-    np.log2(p1, out=log1, where=p1 > 0)
-    return -(p0*log0 + p1*log1)
+        return 1 - p0**2 - p1**2
+    # Konvensi 0*log2(0)=0: p yang 0 diganti 1 hanya di dalam log2.
+    return -(p0 * np.log2(np.where(p0 > 0, p0, 1)) + p1 * np.log2(np.where(p1 > 0, p1, 1)))
 
 
 def impurity(label, criterion):
@@ -116,58 +104,36 @@ def impurity(label, criterion):
 
 def best_split(X, y, criterion, min_samples_leaf=1):
     n = len(y)
-    if n < 2 * min_samples_leaf:
-        return None
-
     parent = impurity(y, criterion)
-    total_1 = np.sum(y)
     best = None
+    # Kandidat split setelah index 0 sampai n-2: jumlah kiri 1..n-1.
+    n_left = np.arange(1, n)
+    n_right = n - n_left
 
     for j in range(X.shape[1]):
         # Sorting stabil: jika ada nilai sama, urutan relatif dipertahankan.
         urutan = np.argsort(X[:, j], kind='stable')
-        x_urut = X[urutan, j]
-        y_urut = y[urutan]
-
-        # Kandidat split setelah index 0 sampai n-2.
-        # Jumlah kiri 1..n-1; jumlah kanan n-1..1.
-        n_left = np.arange(1, n)
-        n_right = n - n_left
+        x = X[urutan, j]
 
         # Threshold hanya boleh di antara nilai fitur yang BERBEDA.
-        # Min samples leaf diperiksa sebelum menilai gain.
-        valid = ((x_urut[:-1] < x_urut[1:]) &
-                 (n_left >= min_samples_leaf) &
-                 (n_right >= min_samples_leaf))
-
+        valid = (x[:-1] < x[1:]) & (n_left >= min_samples_leaf) & (n_right >= min_samples_leaf)
         if not valid.any():
             continue
 
-        # Cumcount label 1: jumlah label 1 di kiri untuk tiap kandidat.
-        left_1 = np.cumsum(y_urut)[:-1]
-        right_1 = total_1 - left_1
-        left_0 = n_left - left_1
-        right_0 = n_right - right_1
-
-        i_left = impurity_dari_jumlah(left_0, left_1, criterion)
-        i_right = impurity_dari_jumlah(right_0, right_1, criterion)
+        # cumsum = jumlah label 1 di kiri untuk tiap kandidat.
+        left_1 = np.cumsum(y[urutan])[:-1]
+        right_1 = y.sum() - left_1
+        i_left = impurity_dari_jumlah(n_left - left_1, left_1, criterion)
+        i_right = impurity_dari_jumlah(n_right - right_1, right_1, criterion)
         gain = parent - (n_left*i_left + n_right*i_right) / n
 
         # Abaikan kandidat invalid. Ambil urutan pertama jika gain seri.
         gain = np.where(valid, gain, -np.inf)
-        tertinggi = np.max(gain)
-        k = int(np.flatnonzero(gain >= tertinggi - EPS)[0])
+        k = int(np.flatnonzero(gain >= gain.max() - EPS)[0])
 
-        # Midpoint antara dua nilai yang berdekatan.
-        threshold = x_urut[k] + (x_urut[k+1] - x_urut[k]) / 2
-        kandidat = {
-            'feature': j,
-            'threshold': float(threshold),
-            'gain': float(gain[k])
-        }
-
-        if best is None or kandidat['gain'] > best['gain'] + EPS:
-            best = kandidat
+        if best is None or gain[k] > best['gain'] + EPS:
+            threshold = x[k] + (x[k+1] - x[k]) / 2  # titik tengah dua nilai
+            best = {'feature': j, 'threshold': float(threshold), 'gain': float(gain[k])}
 
     return best
 
@@ -186,22 +152,11 @@ def best_split(X, y, criterion, min_samples_leaf=1):
 class DecisionTree:
     def __init__(self, criterion='gini', max_depth=None, min_samples_split=2,
                  min_samples_leaf=1, min_gain=0.0):
-        if criterion not in ('gini', 'entropy'):
-            raise ValueError("criterion harus 'gini' atau 'entropy'.")
-
-        if max_depth is not None and (
-            not isinstance(max_depth, (int, np.integer)) or max_depth < 0
-        ):
-            raise ValueError('max_depth harus integer nonnegatif atau None.')
-
-        if not isinstance(min_samples_split, (int, np.integer)) or min_samples_split < 2:
-            raise ValueError('min_samples_split minimal 2.')
-
-        if not isinstance(min_samples_leaf, (int, np.integer)) or min_samples_leaf < 1:
-            raise ValueError('min_samples_leaf minimal 1.')
-
-        if not np.isfinite(min_gain) or min_gain < 0:
-            raise ValueError('min_gain harus finite dan nonnegatif.')
+        # Satu pemeriksaan untuk semua parameter (dipakai juga oleh input GUI).
+        if (criterion not in ('gini', 'entropy') or (max_depth is not None and max_depth < 0)
+                or min_samples_split < 2 or min_samples_leaf < 1 or min_gain < 0):
+            raise ValueError('Periksa criterion (gini/entropy), max_depth >= 0, '
+                             'min_split >= 2, min_leaf >= 1, min_gain >= 0.')
 
         self.criterion = criterion
         self.max_depth = max_depth
@@ -261,11 +216,8 @@ class DecisionTree:
     def fit(self, X, y):
         X = np.asarray(X, dtype=float)
         y = np.asarray(y)
-
-        if X.ndim != 2 or y.ndim != 1 or len(X) != len(y):
-            raise ValueError('X harus 2D, y 1D, jumlah baris sama.')
-        if len(y) == 0 or X.shape[1] == 0:
-            raise ValueError('Training tidak boleh kosong.')
+        if X.ndim != 2 or y.ndim != 1 or len(X) != len(y) or len(y) == 0:
+            raise ValueError('X harus 2D, y 1D, jumlah baris sama dan tidak kosong.')
         if not np.isfinite(X).all() or not np.isin(y, [0, 1]).all():
             raise ValueError('Bersihkan X; label harus 0 atau 1.')
 
@@ -283,7 +235,6 @@ class DecisionTree:
     def predict(self, X):
         if self.tree is None:
             raise RuntimeError('Jalankan fit() dahulu.')
-
         X = np.asarray(X, dtype=float)
         if X.ndim != 2 or X.shape[1] != self.n_features or not np.isfinite(X).all():
             raise ValueError('Input prediksi harus numerik finite dengan jumlah fitur sesuai.')
@@ -291,22 +242,17 @@ class DecisionTree:
         return np.array([self._predict_one(row, self.tree) for row in X], dtype=int)
 
     def tree_stats(self):
-        if self.tree is None:
-            raise RuntimeError('Model belum dilatih.')
-
-        def hitung(node):
+        def hitung(node):  # mengembalikan (jumlah leaf, kedalaman leaf terdalam)
             if node['is_leaf']:
-                return 1, 1, node['depth']
-            n_l, l_l, d_l = hitung(node['left'])
-            n_r, l_r, d_r = hitung(node['right'])
-            return 1+n_l+n_r, l_l+l_r, max(d_l, d_r)
+                return 1, node['depth']
+            l_l, d_l = hitung(node['left'])
+            l_r, d_r = hitung(node['right'])
+            return l_l + l_r, max(d_l, d_r)
 
-        n, leaf, depth = hitung(self.tree)
-        return {'nodes': n, 'leaves': leaf, 'depth': depth}
+        leaf, depth = hitung(self.tree)
+        return {'nodes': 2 * leaf - 1, 'leaves': leaf, 'depth': depth}
 
     def print_tree(self, feature_names=None, max_levels=2):
-        if self.tree is None:
-            raise RuntimeError('Model belum dilatih.')
         if feature_names is None:
             feature_names = [f'X[{j}]' for j in range(self.n_features)]
 
@@ -355,10 +301,6 @@ def metrics(y_true, y_pred):
     y_true = np.asarray(y_true)
     y_pred = np.asarray(y_pred)
 
-    if (y_true.ndim != 1 or y_pred.shape != y_true.shape or len(y_true) == 0
-            or not np.isin(y_true, [0, 1]).all() or not np.isin(y_pred, [0, 1]).all()):
-        raise ValueError('Label aktual/prediksi harus array biner nonkosong dengan ukuran sama.')
-
     tp = int(np.sum((y_true == 1) & (y_pred == 1)))
     tn = int(np.sum((y_true == 0) & (y_pred == 0)))
     fp = int(np.sum((y_true == 0) & (y_pred == 1)))
@@ -402,19 +344,11 @@ def nilai_model(model, X, y, metric):
 # membandingkan tree sebelum dan setelah post-pruning.
 
 def post_prune(model, X_val, y_val, metric='f1'):
-    if metric not in ('accuracy', 'f1', 'f1_macro'):
-        raise ValueError('Metrik pruning tidak dikenal.')
-
-    # Validasi awal melalui predict() dan metrics().
-    X_val = np.asarray(X_val, dtype=float)
-    y_val = np.asarray(y_val)
-    skor_awal = nilai_model(model, X_val, y_val, metric)
-    skor = skor_awal
-    history = []
+    skor_awal = skor = nilai_model(model, X_val, y_val, metric)
+    dicoba = diterima = 0
 
     def kunjungi(node, X_node_val):
-        nonlocal skor
-
+        nonlocal skor, dicoba, diterima
         if node['is_leaf'] or len(X_node_val) == 0:
             return
 
@@ -423,47 +357,20 @@ def post_prune(model, X_val, y_val, metric='f1'):
         kunjungi(node['left'], X_node_val[mask])
         kunjungi(node['right'], X_node_val[~mask])
 
-        # Backup node setelah anak selesai diproses. Salinan dictionary
-        # cukup karena kita akan mengganti isi node, bukan mengubah backup.
-        backup = node.copy()
+        # Coba jadikan leaf: cukup ubah penandanya, anak tidak perlu dihapus.
+        node['is_leaf'] = True
+        skor_baru = nilai_model(model, X_val, y_val, metric)  # skor GLOBAL validation
+        dicoba += 1
 
-        # Simulasi mengganti subtree dengan leaf.
-        leaf = {k: node[k] for k in
-                ['prediction', 'samples', 'counts', 'depth', 'impurity']}
-        leaf['is_leaf'] = True
-        leaf['reason'] = 'post_pruned'
-        node.clear()
-        node.update(leaf)
-
-        # Hitung skor GLOBAL validation menggunakan tree sementara.
-        skor_baru = nilai_model(model, X_val, y_val, metric)
-        diterima = skor_baru >= skor - EPS
-
-        history.append({
-            'depth': backup['depth'],
-            'training_samples': backup['samples'],
-            'validation_samples': len(X_node_val),
-            'score_before': skor,
-            'score_after_candidate': skor_baru,
-            'accepted': diterima
-        })
-
-        if diterima:
+        if skor_baru >= skor - EPS:
             skor = skor_baru
+            diterima += 1
+            node['reason'] = 'post_pruned'
         else:
-            # Rollback: kembalikan kondisi dan kedua anak.
-            node.clear()
-            node.update(backup)
+            node['is_leaf'] = False  # rollback
 
-    kunjungi(model.tree, X_val)
-    return {
-        'before': skor_awal,
-        'after': skor,
-        'attempted': len(history),
-        'accepted': sum(row['accepted'] for row in history),
-        'history': history
-    }
-
+    kunjungi(model.tree, np.asarray(X_val, dtype=float))
+    return {'before': skor_awal, 'after': skor, 'attempted': dicoba, 'accepted': diterima}
 
 # -----------------------------------------------------------------------------------------------------
 # 6. Pembagian data: training, validation, testing
@@ -481,34 +388,31 @@ def post_prune(model, X_val, y_val, metric='f1'):
 # CSV kualitas air sudah bersih, numerik; tidak diperlukan scaling.
 
 def stratified_split(dataframe, test_ratio, seed):
-    if not 0 < test_ratio < 1:
-        raise ValueError('Rasio split harus antara 0 dan 1.')
-
     rng = np.random.default_rng(seed)
-    posisi_train, posisi_test = [], []
     label = dataframe[TARGET].to_numpy()
+    train, test = [], []
 
     for k in np.unique(label):
         posisi = rng.permutation(np.flatnonzero(label == k))
         if len(posisi) < 2:
-            raise ValueError('Kelas terlalu sedikit untuk stratifikasi.')
-        n_test = max(1, min(int(round(len(posisi)*test_ratio)), len(posisi)-1))
-        posisi_test.extend(posisi[:n_test])
-        posisi_train.extend(posisi[n_test:])
+            raise ValueError('Setiap kelas memerlukan minimal dua baris.')
+        # Minimal satu baris tiap kelas di training maupun testing.
+        n_test = max(1, min(round(len(posisi) * test_ratio), len(posisi) - 1))
+        test += list(posisi[:n_test])
+        train += list(posisi[n_test:])
 
-    return (dataframe.iloc[rng.permutation(posisi_train)].copy(),
-            dataframe.iloc[rng.permutation(posisi_test)].copy())
+    return dataframe.iloc[rng.permutation(train)], dataframe.iloc[rng.permutation(test)]
 
 
-def load_split_data():
-    try:
-        df = pd.read_csv(CSV_PATH)
-    except FileNotFoundError:
-        raise SystemExit('CSV tidak ditemukan. Jalankan Python dari folder dataset.')
-
-    df = df[FITUR + [TARGET]].copy()
+def load_split_data(path=None):
+    # path diisi oleh GUI pertemuan 12; kosong berarti memakai CSV_PATH.
+    df = pd.read_csv(path or CSV_PATH)
+    kurang = [c for c in FITUR + [TARGET] if c not in df.columns]
+    if kurang:
+        raise ValueError(f'Kolom belum tersedia: {", ".join(kurang)}')
+    df = df[FITUR + [TARGET]]
     if not np.isfinite(df.to_numpy(dtype=float)).all():
-        raise ValueError('Lakukan preprocessing seperti pertemuan 6.')
+        raise ValueError('Ada missing value/infinity. Lakukan preprocessing seperti pertemuan 6.')
     if set(df[TARGET].unique()) != {0, 1}:
         raise ValueError('Data harus mengandung kelas 0 dan 1.')
 
@@ -516,14 +420,7 @@ def load_split_data():
     df[TARGET] = df[TARGET].astype(int)
     development, test = stratified_split(df, TEST_RATIO, SEED)
     fit, val = stratified_split(development, VAL_RATIO, SEED_VALIDATION)
-
-    assert not len(fit.index.intersection(val.index))
-    assert not len(fit.index.intersection(test.index))
-    assert not len(val.index.intersection(test.index))
-    assert len(fit)+len(val)+len(test) == len(df)
-
     return fit, val, test
-
 
 # -----------------------------------------------------------------------------------------------------
 # 7. Grid Search from Scratch
@@ -572,36 +469,20 @@ def ranking(row):
 
 
 def grid_search(X_fit, y_fit, X_val, y_val, metric):
+    # Semua kombinasi ditulis sebagai satu daftar, tanpa itertools.
+    opsi = [(c, d, s, l) for c in GRID_CRITERION for d in GRID_DEPTH
+            for s in GRID_MIN_SPLIT for l in GRID_MIN_LEAF]
     hasil = []
-    best_model = None
-    best_row = None
 
-    # Nested for: mudah ditulis ulang saat offline tanpa itertools.
-    for criterion in GRID_CRITERION:
-        for max_depth in GRID_DEPTH:
-            for min_split in GRID_MIN_SPLIT:
-                for min_leaf in GRID_MIN_LEAF:
-                    model = DecisionTree(
-                        criterion=criterion,
-                        max_depth=max_depth,
-                        min_samples_split=min_split,
-                        min_samples_leaf=min_leaf
-                    ).fit(X_fit, y_fit)
+    for o in opsi:
+        model = DecisionTree(*o).fit(X_fit, y_fit)
+        hasil.append((ringkasan_model(model, X_fit, y_fit, X_val, y_val, metric), model))
 
-                    row = ringkasan_model(model, X_fit, y_fit, X_val, y_val, metric)
-                    hasil.append(row)
+    # sort() stabil: jika peringkat seri, urutan percobaan dipertahankan.
+    hasil.sort(key=lambda h: ranking(h[0]), reverse=True)
+    best_row, best_model = hasil[0]
 
-                    if best_row is None or ranking(row) > ranking(best_row):
-                        best_row = row
-                        best_model = model
-
-    tabel = pd.DataFrame(hasil)
-    tabel = tabel.sort_values(
-        ['val_score', 'nodes', 'val_accuracy', 'depth_actual'],
-        ascending=[False, True, False, True]
-    ).reset_index(drop=True)
-
-    return best_model, best_row, tabel
+    return best_model, best_row, pd.DataFrame([row for row, _ in hasil])
 
 
 def main():

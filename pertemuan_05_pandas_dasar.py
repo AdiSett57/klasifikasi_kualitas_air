@@ -17,7 +17,7 @@
 # Cara menjalankan:
 # 1. Simpan file Python dan dataset_water_quality.csv di folder yang sama.
 # 2. Buka folder tersebut di VS Code, lalu buka terminal pada folder tersebut.
-# 3. Jalankan: python pertemuan_5_pandas_dasar.py
+# 3. Jalankan: python pertemuan_05_pandas_dasar.py
 # 4. Semua contoh berjalan offline, tanpa Scikit-learn atau akses internet.
 
 import pandas as pd
@@ -53,13 +53,7 @@ print('\n')
 # header=0 berarti baris pertama berisi nama kolom (default).
 # File dataset asli tidak diubah oleh proses pembacaan ini.
 
-try:
-    df = pd.read_csv(CSV_PATH)
-except FileNotFoundError:
-    raise SystemExit(
-        'File CSV tidak ditemukan. Letakkan dataset_water_quality.csv di '
-        'folder latihan, lalu jalankan Python dari terminal folder tersebut.'
-    )
+df = pd.read_csv(CSV_PATH)  # FileNotFoundError berarti terminal bukan di folder CSV
 
 # Dataset yang digunakan:
 # pH, Suhu, DO (Dissolved Oxygen), Kekeruhan = feature.

@@ -5,7 +5,7 @@
 #
 # Letakkan dataset_water_quality.csv dan file Python ini pada folder yang sama.
 # Jalankan dari terminal folder tersebut:
-# python pertemuan_7_visualisasi_eda.py
+# python pertemuan_07_visualisasi_eda.py
 #
 # Library: Pandas, NumPy, Matplotlib dan Seaborn; dapat berjalan offline.
 
@@ -36,10 +36,7 @@ sns.set_theme(style='whitegrid', context='notebook')
 # Ini bukan pengulangan semua preprocessing. Gunakan pipeline pertemuan 6 jika
 # dataset baru mengandung missing value, label tidak valid atau data kotor.
 
-try:
-    df = pd.read_csv(CSV_PATH)
-except FileNotFoundError:
-    raise SystemExit('File CSV tidak ditemukan. Buka terminal dari folder dataset.')
+df = pd.read_csv(CSV_PATH)
 
 data = df[FITUR + [TARGET]].copy()
 if data.isna().any().any() or not np.isfinite(data.to_numpy(dtype=float)).all():
@@ -52,28 +49,23 @@ data[TARGET] = data[TARGET].astype(int)
 # Stratified split yang sama dengan pertemuan 6. Pembulatan dilakukan per kelas.
 # Tujuannya agar grafik training tidak kehilangan kelas minoritas.
 def stratified_training(data, test_ratio, seed):
-    if not 0 < test_ratio < 1:
-        raise ValueError('Rasio testing harus berada di antara 0 dan 1.')
-
     rng = np.random.default_rng(seed)
-    posisi_train, posisi_test = [], []
     label = data[TARGET].to_numpy()
+    train, test = [], []
 
     for kelas in np.unique(label):
         posisi = rng.permutation(np.flatnonzero(label == kelas))
         if len(posisi) < 2:
-            raise ValueError('Setiap kelas harus memiliki minimal dua baris.')
-        n_test = max(1, min(int(round(len(posisi) * test_ratio)), len(posisi) - 1))
-        posisi_test.extend(posisi[:n_test])
-        posisi_train.extend(posisi[n_test:])
+            raise ValueError('Setiap kelas memerlukan minimal dua baris.')
+        # Minimal satu baris tiap kelas di training maupun testing.
+        n_test = max(1, min(round(len(posisi) * test_ratio), len(posisi) - 1))
+        test += list(posisi[:n_test])
+        train += list(posisi[n_test:])
 
-    train = data.iloc[rng.permutation(posisi_train)].copy()
-    test = data.iloc[rng.permutation(posisi_test)].copy()
-    return train, test
+    return data.iloc[rng.permutation(train)], data.iloc[rng.permutation(test)]
 
 
 train, test = stratified_training(data, TEST_RATIO, SEED)
-assert not len(train.index.intersection(test.index))
 
 # Test disimpan untuk evaluasi akhir; tidak digunakan untuk mencari pola/split.
 print('1. Dataset kualitas air')
@@ -120,9 +112,7 @@ ax.set_xlabel('Kelas target')
 ax.set_ylabel('Jumlah sampel')
 
 # Tambahkan jumlah dan persentase di atas batang; sumbu dimulai dari nol.
-for bar, n, p in zip(batang, jumlah, persen):
-    ax.text(bar.get_x() + bar.get_width() / 2, n + len(train) * 0.012,
-            f'{n} ({p:.1f}%)', ha='center')
+ax.bar_label(batang, labels=[f'{n} ({p:.1f}%)' for n, p in zip(jumlah, persen)])
 ax.set_ylim(0, jumlah.max() * 1.18)
 
 finalisasi(fig, '01_distribusi_target.png')
@@ -226,18 +216,14 @@ print('________________________________________________\n')
 # 6. Boxplot per kelas
 # x = kategori target, y = fitur numerik.
 # Berguna membandingkan median, sebaran dan tumpang tindih antarkelas.
-# hue=Target mempertahankan palet warna. Sembunyikan legenda karena sumbu X
-# sudah menyebut kelas; dodge=False agar kotak berada di tengah kelas.
+# hue=Target memberi warna palet; legend=False karena sumbu X sudah menyebut kelas.
 
 fig, axes = plt.subplots(2, 2, figsize=(10, 7))
 fig.suptitle('Perbandingan fitur berdasarkan target', fontsize=15)
 
 for ax, kolom in zip(axes.flatten(), FITUR):
     sns.boxplot(data=train, x=TARGET, y=kolom, hue=TARGET,
-                order=[0, 1], hue_order=[0, 1], palette=PALET,
-                dodge=False, ax=ax)
-    if ax.get_legend() is not None:
-        ax.get_legend().remove()
+                palette=PALET, legend=False, ax=ax)
     ax.set_title(kolom)
     ax.set_xlabel('Kelas target')
 
@@ -324,12 +310,10 @@ print('________________________________________________\n')
 # Sertakan ukuran sampel supaya tidak salah membaca interval yang datanya sedikit.
 
 def proporsi_per_interval(data, kolom, batas):
-    # Label khusus agar batas awal 22 tidak ditampilkan sebagai 21.999.
-    label = [f'[{a:g}, {b:g}]' if i == 0 else f'({a:g}, {b:g}]'
-             for i, (a, b) in enumerate(zip(batas[:-1], batas[1:]))]
+    # Label '22-24' berarti (22, 24]; batas paling bawah ikut dihitung.
+    label = [f'{a:g}-{b:g}' for a, b in zip(batas[:-1], batas[1:])]
     interval = pd.cut(data[kolom], bins=batas, labels=label, include_lowest=True)
-    hasil = (data.assign(Interval=interval)
-             .groupby('Interval', observed=True)[TARGET]
+    hasil = (data.groupby(interval.rename('Interval'), observed=True)[TARGET]
              .agg(Jumlah='size', Proporsi_1='mean'))
     hasil['Proporsi_1'] *= 100
     return hasil
@@ -347,9 +331,8 @@ def plot_proporsi(ringkasan, judul, nama):
     label = [str(i) for i in ringkasan.index]
     batang = ax.bar(label, ringkasan['Proporsi_1'], color=PALET[1])
 
-    for bar, p, n in zip(batang, ringkasan['Proporsi_1'], ringkasan['Jumlah']):
-        ax.text(bar.get_x() + bar.get_width()/2, p+1,
-                f'{p:.1f}%\n(n={n})', ha='center', fontsize=9)
+    ax.bar_label(batang, fontsize=9, labels=[
+        f'{p:.1f}%\n(n={n})' for p, n in zip(ringkasan['Proporsi_1'], ringkasan['Jumlah'])])
 
     ax.set_title(judul)
     ax.set_xlabel('Interval fitur')
@@ -414,16 +397,9 @@ if TAMPILKAN_JAWABAN:
 
     # 1. Countplot (menghitung jumlah baris setiap kategori).
     fig, ax = plt.subplots(figsize=(6, 4.5))
-    sns.countplot(data=train, x=TARGET, hue=TARGET, order=[0, 1],
-                  hue_order=[0, 1], palette=PALET,
-                  dodge=False, ax=ax)
-    if ax.get_legend() is not None:
-        ax.get_legend().remove()
-    for bar in ax.patches:
-        n = int(bar.get_height())
-        if n > 0:
-            ax.text(bar.get_x()+bar.get_width()/2, n+5,
-                    f'{n} ({n/len(train)*100:.1f}%)', ha='center')
+    sns.countplot(data=train, x=TARGET, hue=TARGET, palette=PALET, legend=False, ax=ax)
+    for c in ax.containers:  # satu container per kelas
+        ax.bar_label(c, labels=[f'{int(n)} ({n / len(train):.1%})' for n in c.datavalues])
     ax.set_ylim(0, jumlah.max()*1.2)
     ax.set_title('Latihan 1 - Distribusi kelas training')
     ax.set_ylabel('Jumlah')
@@ -441,10 +417,7 @@ if TAMPILKAN_JAWABAN:
     # 3. Boxplot DO per kelas + perhitungan IQR.
     fig, ax = plt.subplots(figsize=(6.5, 5))
     sns.boxplot(data=train, x=TARGET, y='DO', hue=TARGET,
-                palette=PALET, hue_order=[0, 1],
-                dodge=False, ax=ax)
-    if ax.get_legend() is not None:
-        ax.get_legend().remove()
+                palette=PALET, legend=False, ax=ax)
     ax.set_title('Latihan 3 - DO menurut target')
     finalisasi(fig, 'latihan_03_boxplot.png')
 

@@ -4,6 +4,7 @@
 # ---------------------------------------------------------------
 # A. Nested List
 # Nested list = list yang isinya list lagi. Satu baris = satu sampel air.
+# %%
 data = [
     [7.00, 23.4, 6.15, 16.6, 0],  # baris 0: [pH, Suhu, DO, Kekeruhan, Target]
     [9.30, 33.3, 5.83, 73.7, 0],  # baris 1
@@ -13,17 +14,18 @@ data = [
 ]
 
 # Visualisasi struktur dataset
-# Index pH      Suhu	DO      Kekeruhan	Target
-# 0	    7	    23.4	6.15	16.6	    0
-# 1	    9.3	    33.3	5.83	73.7	    0
-# 2	    8.43	29.5	2.21	56.8	    0
-# 3	    8.96	28.4	6.27	40.1	    1
-# 4	    8.33	31.5	8.12	40.4	    1
+# pH    Suhu	DO      Kekeruhan	Target
+# 7     23.4	6.15	16.6	    0
+# 9.33	33.3	5.83	73.7	    0
+# 8.43	29.5	2.21	56.8	    0
+# 8.96	28.4	6.27	40.1	    1
+# 8.33	31.5	8.12	40.4	    1
 # Feature (X) Label (y)
 # ---------------------------------------------------------------
 
 # B. Indexing dan Slicing
-print('Baris pertama:', data[0])  # data[0] = baris dengan index 0 (index dimulai dari 0)
+# %%
+print('Baris pertama:', data[0])  # data[0] = baris dengan index 0
 print('Column DO baris pertama:', data[0][2])  # data[baris][kolom]: baris 0, kolom 2 (DO) -> 6.15
 print('Fitur baris pertama:', data[0][:-1])  # [:-1] = ambil semua elemen kecuali yang terakhir (fitur / X)
 print('Target baris pertama:', data[0][-1])  # [-1] = elemen paling terakhir (target / y)
@@ -94,7 +96,7 @@ print('\n')
 
 # Jawaban latihan fundamental
 # 1. Tampilkan seluruh nilai pH.
-print('Nilai PH:', [row[0] for row in data])  # comprehension langsung di dalam print: ambil kolom pH
+print('Nilai PH:', [ph[0] for ph in data])  # comprehension langsung di dalam print: ambil kolom pH
 
 # 2. Hitung rata-rata suhu air.
 suhu = [row[1] for row in data]  # ambil kolom 1 (Suhu)
@@ -128,3 +130,5 @@ print('Rata-rata kolom 0 (pH):', rata_rata_kolom(0))  # kolom 0 = pH
 print('Rata-rata kolom 1 (Suhu):', rata_rata_kolom(1))  # kolom 1 = Suhu
 print('Rata-rata kolom 2 (DO):', rata_rata_kolom(2))  # kolom 2 = DO
 print('Rata-rata kolom 3 (Kekeruhan):', rata_rata_kolom(3))  # kolom 3 = Kekeruhan
+
+# %%

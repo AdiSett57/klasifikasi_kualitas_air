@@ -18,6 +18,7 @@
 # Jangan membawa materi atau source siap pakai ke komputer saat lomba.
 
 from pathlib import Path
+import sys
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import numpy as np
@@ -28,9 +29,7 @@ from pertemuan_11_evaluasi_decision_tree import evaluasi, laporan_per_kelas
 FOLDER = Path(__file__).resolve().parent
 DATASET_DEFAULT = Path('dataset_water_quality.csv')  # path relatif terhadap folder terminal
 TAMPILKAN_JAWABAN = False
-# Tetapkan rasio/metrik SEBELUM eksperimen; ikuti instruksi juri saat lomba.
-TEST_RATIO = dt.TEST_RATIO                 # 20% seluruh dataset
-VAL_RATIO = dt.VAL_RATIO                   # 20% development
+# Rasio split diatur di pertemuan 10 (TEST_RATIO, VAL_RATIO), SEBELUM eksperimen.
 METRIK = dt.METRIK_OPTIMASI                 # f1 kelas 1 (default)
 FITUR = dt.FITUR
 TARGET = dt.TARGET
@@ -130,30 +129,12 @@ class SesiModel:
     def muat(self, path):
         if self.terkunci:
             raise RuntimeError('Sesi testing final tidak dapat diubah.')
-        df = pd.read_csv(path)
-        kurang = [c for c in FITUR + [TARGET] if c not in df.columns]
-        if kurang:
-            raise ValueError('Kolom belum tersedia: ' + ', '.join(kurang))
-        df = df[FITUR + [TARGET]].copy().apply(pd.to_numeric, errors='raise')
-        if not np.isfinite(df.to_numpy(dtype=float)).all():
-            raise ValueError('Ada nilai missing/NaN/infinity. Lakukan preprocessing dahulu.')
-        if set(df[TARGET].unique()) != {0, 1}:
-            raise ValueError('Target harus memiliki kelas 0 dan 1.')
-        df = df.drop_duplicates().reset_index(drop=True)
-        df[TARGET] = df[TARGET].astype(int)
-        # Fungsi split yang sama dengan pertemuan 10, bukan split baru.
-        development, test = dt.stratified_split(df, TEST_RATIO, dt.SEED)
-        fit, val = dt.stratified_split(development, VAL_RATIO, dt.SEED_VALIDATION)
-        assert not len(fit.index.intersection(val.index))
-        assert not len(fit.index.intersection(test.index))
-        assert not len(val.index.intersection(test.index))
-        assert len(fit) + len(val) + len(test) == len(df)
-        # Baru reset sesi kalau dataset benar-benar berhasil dimuat.
-        self.data = (fit, val, test)
-        self.best = None
+        # Baca, periksa, dan split memakai fungsi pertemuan 10 (tidak ditulis ulang).
+        # Sesi lama baru direset jika dataset berhasil dimuat.
+        self.data = dt.load_split_data(path)
+        self.best, self.hasil_test = None, None
         self.riwayat.clear()
-        self.hasil_test = None
-        return len(fit), len(val), len(test)
+        return [len(subset) for subset in self.data]
 
     def _fit_val(self):
         fit, val, _ = self.data
@@ -244,6 +225,7 @@ class Aplikasi:
         self.root = root
         self.sesi = SesiModel()
         root.title('Water Quality | Decision Tree')
+        root.report_callback_exception = self.tampilkan_error  # semua error tombol ke sini
         root.geometry('1050x700')
         root.minsize(880, 640)
         style = ttk.Style(root)
@@ -276,7 +258,7 @@ class Aplikasi:
         self.buat_testing()
         self.refresh()
         if DATASET_DEFAULT.is_file():
-            self.muat_dataset(DATASET_DEFAULT)
+            root.after(0, self.muat_dataset, DATASET_DEFAULT)  # dijalankan setelah jendela siap
 
     def buat_optimasi(self):
         frame = ttk.LabelFrame(self.tab_opt, text='Hyperparameter', padding=10)
@@ -317,15 +299,11 @@ class Aplikasi:
         self.tabel = ttk.Treeview(wadah, columns=[c[0] for c in cols], show='headings', height=7)
         for key, label, width in cols:
             self.tabel.heading(key, text=label)
-            self.tabel.column(key, width=width, minwidth=width, anchor='center', stretch=False)
-        scroll = ttk.Scrollbar(wadah, orient='vertical', command=self.tabel.yview)
-        bar_x = ttk.Scrollbar(wadah, orient='horizontal', command=self.tabel.xview)
-        self.tabel.configure(yscrollcommand=scroll.set, xscrollcommand=bar_x.set)
-        self.tabel.grid(row=0, column=0, sticky='nsew')
-        scroll.grid(row=0, column=1, sticky='ns')
-        bar_x.grid(row=1, column=0, sticky='ew')
-        wadah.columnconfigure(0, weight=1)
-        wadah.rowconfigure(0, weight=1)
+            self.tabel.column(key, width=width, anchor='center')
+        scroll = ttk.Scrollbar(wadah, command=self.tabel.yview)
+        self.tabel.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        self.tabel.pack(side='left', fill='both', expand=True)
 
     def buat_prediksi(self):
         ttk.Label(self.tab_pred, text='Prediksi satu sampel menggunakan model terbaik dari validasi.').pack(anchor='w', pady=(0, 12))
@@ -390,16 +368,15 @@ class Aplikasi:
         # oleh SesiModel, tidak hanya tombol disabled.
         tuning = self.sesi.data is not None and not self.sesi.terkunci
         best = self.sesi.best
-        self.btn_muat.configure(state='disabled' if self.sesi.terkunci else 'normal')
-        for w in self.kontrol_tuning:
-            w.configure(state=('readonly' if w is self.kontrol_tuning[0] else 'normal') if tuning else 'disabled')
-        for b in (self.btn_latih, self.btn_grid):
-            b.configure(state='normal' if tuning else 'disabled')
-        self.btn_prediksi.configure(state='normal' if best else 'disabled')
-        self.btn_test.configure(state='normal' if best and not self.sesi.terkunci else 'disabled')
+        aturan = [(not self.sesi.terkunci, [self.btn_muat]),
+                  (tuning, self.kontrol_tuning + [self.btn_latih, self.btn_grid]),
+                  (best, [self.btn_prediksi]),
+                  (best and not self.sesi.terkunci, [self.btn_test])]
+        for aktif, widgets in aturan:
+            for w in widgets:
+                w.state(['!disabled' if aktif else 'disabled'])  # status readonly tetap
         # Hapus isi tabel lama dan render riwayat dalam urutan eksperimen.
-        for iid in self.tabel.get_children():
-            self.tabel.delete(iid)
+        self.tabel.delete(*self.tabel.get_children())
         for row in self.sesi.riwayat:
             self.tabel.insert('', 'end', values=(row['metode'], row['criterion'], row['max_depth'],
                 row['min_split'], row['min_leaf'], f"{row['fit_score']:.2%}",
@@ -411,46 +388,40 @@ class Aplikasi:
         else:
             self.info_best.set('Belum ada model. Latih kandidat terlebih dahulu.')
 
+    def tampilkan_error(self, jenis, exc, tb):
+        """Satu tempat untuk error dari semua tombol, jadi tiap fungsi tidak perlu try."""
+        sys.__excepthook__(jenis, exc, tb)  # detail tetap muncul di terminal
+        self.status.set('Gagal; periksa input atau dataset.')
+        messagebox.showerror('Error', str(exc))
+
     def pilih_dataset(self):
         path = filedialog.askopenfilename(title='Pilih dataset Water Quality', filetypes=[('CSV', '*.csv')])
         if path:
             self.muat_dataset(path)
 
     def muat_dataset(self, path):
-        try:
-            fit, val, test = self.sesi.muat(path)
-        except (ValueError, RuntimeError, OSError, pd.errors.ParserError) as exc:
-            messagebox.showerror('Gagal memuat dataset', str(exc))
-            return
+        fit, val, test = self.sesi.muat(path)
         self.info_data.set(f'{Path(path).name} | Fit {fit} • Val {val} • Test {test}')
         self.status.set('Dataset dimuat. Eksperimen menggunakan data validasi.')
         self.reset_prediksi()
         self.refresh()
 
     def latih(self):
-        try:
-            params = baca_parameter(self.criterion.get(), self.depth.get(), self.min_split.get(), self.min_leaf.get())
-            self.status.set('Melatih model, harap tunggu...')
-            self.root.update_idletasks()  # tampilkan status sebelum komputasi
-            r = self.sesi.latih(params, self.pruning.get())
-            self.status.set(f"Kandidat selesai: {METRIK} validation {r['val_score']:.2%}.")
-            self.reset_prediksi()
-            self.refresh()
-        except (ValueError, RuntimeError) as exc:
-            self.status.set('Eksperimen gagal; periksa parameter.')
-            messagebox.showerror('Parameter / model', str(exc))
+        params = baca_parameter(self.criterion.get(), self.depth.get(), self.min_split.get(), self.min_leaf.get())
+        self.status.set('Melatih model, harap tunggu...')
+        self.root.update_idletasks()  # tampilkan status sebelum komputasi
+        r = self.sesi.latih(params, self.pruning.get())
+        self.status.set(f"Kandidat selesai: {METRIK} validation {r['val_score']:.2%}.")
+        self.reset_prediksi()
+        self.refresh()
 
     def grid_search(self):
-        try:
-            self.status.set('Mencoba kombinasi grid dan pruning memakai validation...')
-            self.root.update_idletasks()
-            n = self.sesi.grid_search()
-            self.status.set(f'{n} konfigurasi grid diuji; tabel menampilkan 3 pendekatan pembanding.')
-            self.reset_prediksi()
-            self.refresh()
-        except (ValueError, RuntimeError) as exc:
-            self.status.set('Grid search gagal.')
-            messagebox.showerror('Grid Search', str(exc))
+        self.status.set('Mencoba kombinasi grid dan pruning memakai validation...')
+        self.root.update_idletasks()
+        n = self.sesi.grid_search()
+        self.status.set(f'{n} konfigurasi grid diuji; tabel menampilkan 3 pendekatan pembanding.')
+        self.reset_prediksi()
+        self.refresh()
 
     def reset_prediksi(self):
         for var in self.input_fitur.values():
@@ -459,13 +430,10 @@ class Aplikasi:
         self.detail_prediksi.set('Arti kelas 0/1 mengikuti definisi target pada soal.')
 
     def prediksi(self):
-        try:
-            label, jalur, di_luar = self.sesi.prediksi([self.input_fitur[n].get() for n in FITUR])
-        except (ValueError, RuntimeError) as exc:
-            self.hasil_prediksi.set('Prediksi belum berhasil')
-            self.detail_prediksi.set(str(exc))
-            messagebox.showerror('Input tidak valid', str(exc))
-            return
+        # Hapus hasil lama dulu, supaya tidak tertinggal bila input baru salah.
+        self.hasil_prediksi.set('Belum ada prediksi')
+        self.detail_prediksi.set('')
+        label, jalur, di_luar = self.sesi.prediksi([self.input_fitur[n].get() for n in FITUR])
         self.hasil_prediksi.set(f'Hasil prediksi: kelas {label}')
         info = 'Jalur keputusan:\n' + '\n'.join(jalur)
         if di_luar:
@@ -477,9 +445,9 @@ class Aplikasi:
         if not messagebox.askyesno('Konfirmasi finalisasi',
                 'Model akan dikunci dan testing dijalankan satu kali. Lanjutkan?'):
             return
+        self.status.set('Mengevaluasi model final...')
+        self.root.update_idletasks()
         try:
-            self.status.set('Mengevaluasi model final...')
-            self.root.update_idletasks()
             h = self.sesi.test_final()
             cm = h['matrix']
             for i in range(2):
@@ -494,11 +462,8 @@ class Aplikasi:
                                   f"FP={h['FP']}; FN={h['FN']}. Akurasi tinggi tidak selalu berarti F1 tinggi. "
                                   'Jangan mengoptimasi ulang berdasarkan hasil testing ini.')
             self.status.set('Evaluasi final selesai. Optimasi dinonaktifkan.')
-        except (ValueError, RuntimeError) as exc:
-            self.status.set('Evaluasi gagal. Model tetap dikunci jika testing telah dimulai.')
-            messagebox.showerror('Evaluasi', str(exc))
         finally:
-            self.refresh()
+            self.refresh()  # tombol tetap terkunci walau evaluasi gagal
 
 
 # =====================================================================
@@ -567,9 +532,6 @@ def kunci_jawaban():
 if __name__ == '__main__':
     if TAMPILKAN_JAWABAN:
         kunci_jawaban()
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        raise SystemExit('Tkinter membutuhkan lingkungan desktop/display aktif: ' + str(exc)) from exc
+    root = tk.Tk()
     aplikasi = Aplikasi(root)
     root.mainloop()

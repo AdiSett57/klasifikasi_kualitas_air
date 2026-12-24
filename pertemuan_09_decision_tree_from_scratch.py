@@ -10,7 +10,7 @@
 #
 # Letakkan dataset_water_quality.csv di folder yang sama dengan file ini.
 # Jalankan dari terminal folder tersebut:
-# python pertemuan_9_decision_tree_from_scratch.py
+# python pertemuan_09_decision_tree_from_scratch.py
 #
 # Library: hanya NumPy dan Pandas. Semua fungsi model ditulis sendiri.
 # Jika CSV belum tersedia, set DATASET_PENUH = False.
@@ -146,12 +146,6 @@ class DecisionTree:
         if criterion not in ('gini', 'entropy'):
             raise ValueError("criterion harus 'gini' atau 'entropy'.")
 
-        if max_depth is not None and (
-            not isinstance(max_depth, (int, np.integer)) or
-            isinstance(max_depth, (bool, np.bool_)) or max_depth < 0
-        ):
-            raise ValueError('max_depth harus integer nonnegatif atau None.')
-
         self.criterion = criterion
         self.max_depth = max_depth  # None = tanpa batas kedalaman eksplisit
         self.tree = None           # belum ada model sebelum fit()
@@ -259,32 +253,23 @@ class DecisionTree:
 
     # 3D. Training model: fit().
     # Validasi:
-    # - X adalah array 2D, y array 1D, jumlah baris sama.
-    # - minimal satu sampel dan satu fitur.
-    # - fitur numerik, finite, tanpa NaN/infinity.
-    # - label integer biner 0/1 (bukan target yang sudah dinormalisasi).
+    # - X array 2D, y array 1D, jumlah baris sama dan tidak kosong.
+    # - fitur numerik tanpa NaN/infinity.
+    # - label biner 0/1 (bukan target yang sudah dinormalisasi).
     def fit(self, X_train, y_train):
         X_train = np.asarray(X_train, dtype=float)
         y_train = np.asarray(y_train)
 
-        if X_train.ndim != 2 or y_train.ndim != 1:
-            raise ValueError('X harus 2D dan y harus 1D.')
-
-        if len(X_train) != len(y_train) or len(y_train) == 0 or X_train.shape[1] == 0:
-            raise ValueError('Jumlah sampel harus sama dan fitur/label tidak boleh kosong.')
-
+        if X_train.ndim != 2 or y_train.ndim != 1 or len(X_train) != len(y_train) or len(y_train) == 0:
+            raise ValueError('X harus 2D, y 1D, jumlah baris sama dan tidak kosong.')
         if not np.isfinite(X_train).all():
             raise ValueError('X mengandung missing value/infinity. Lakukan preprocessing.')
-
         if not np.isin(y_train, [0, 1]).all():
             raise ValueError('Label untuk latihan klasifikasi ini hanya 0 atau 1.')
 
-        y_train = y_train.astype(int)
-        self.tree = self._grow_tree(X_train, y_train, depth=0)
+        self.tree = self._grow_tree(X_train, y_train.astype(int), depth=0)
         self.n_features = X_train.shape[1]
-
-        # Mengembalikan self agar dapat menulis model = DecisionTree().fit(X, y).
-        return self
+        return self  # agar dapat menulis model = DecisionTree().fit(X, y)
 
     # 3E. Prediksi satu sampel: recursion mengikuti satu cabang saja.
     # Jika leaf, kembalikan kelas. Jika internal, bandingkan fitur dengan t.
@@ -300,38 +285,18 @@ class DecisionTree:
     # 3F. Prediksi banyak sampel: predict().
     # Setiap baris menghasilkan satu label, dalam urutan yang sama.
     def predict(self, X_data):
-        self._check_fitted()
-        X_data = np.asarray(X_data, dtype=float)
-
-        if X_data.ndim != 2 or X_data.shape[1] != self.n_features:
-            raise ValueError('X_data harus 2D dengan jumlah fitur sama seperti training.')
-
-        if not np.isfinite(X_data).all():
-            raise ValueError('Data prediksi mengandung NaN/infinity.')
-
-        return np.array([
-            self._predict_one(sampel, self.tree)
-            for sampel in X_data
-        ], dtype=int)
-
-    def _check_fitted(self):
         if self.tree is None:
             raise RuntimeError('Jalankan fit() sebelum menggunakan model.')
+        X_data = np.asarray(X_data, dtype=float)
+        if X_data.ndim != 2 or X_data.shape[1] != self.n_features or not np.isfinite(X_data).all():
+            raise ValueError('X_data harus 2D, jumlah fitur sama seperti training, tanpa NaN/infinity.')
+
+        return np.array([self._predict_one(sampel, self.tree) for sampel in X_data], dtype=int)
 
     # 3G. Menelusuri jalur prediksi (untuk presentasi juri).
     # Jalur berupa list kondisi yang dilewati; tidak mengubah model.
     def trace(self, sampel, feature_names=None):
-        self._check_fitted()
-        sampel = np.asarray(sampel, dtype=float)
-
-        if sampel.shape != (self.n_features,) or not np.isfinite(sampel).all():
-            raise ValueError('Satu sampel harus berupa vektor finite sesuai jumlah fitur.')
-
-        if feature_names is None:
-            feature_names = [f'X[{j}]' for j in range(self.n_features)]
-        if len(feature_names) != self.n_features:
-            raise ValueError('Jumlah nama fitur tidak sesuai.')
-
+        feature_names = feature_names or [f'X[{j}]' for j in range(self.n_features)]
         node = self.tree
         jalur = []
 
@@ -353,11 +318,7 @@ class DecisionTree:
     # Indentasi makin dalam mengikuti depth. max_levels membatasi tampilan
     # saja, bukan memangkas pohon yang telah dilatih.
     def print_tree(self, feature_names=None, max_levels=None):
-        self._check_fitted()
-        if feature_names is None:
-            feature_names = [f'X[{j}]' for j in range(self.n_features)]
-        if len(feature_names) != self.n_features:
-            raise ValueError('Jumlah nama fitur tidak sesuai.')
+        feature_names = feature_names or [f'X[{j}]' for j in range(self.n_features)]
 
         def tampil(node, prefix='', cabang='ROOT'):
             deskripsi = (f'n={node["samples"]}, kelas={node["counts"]}, '
@@ -386,22 +347,15 @@ class DecisionTree:
     # Jumlah node = semua internal + leaf; binary tree penuh mempunyai
     # jumlah node = 2*jumlah leaf-1 karena setiap internal mempunyai dua anak.
     def tree_stats(self):
-        self._check_fitted()
-
-        def hitung(node):
+        def hitung(node):  # mengembalikan (jumlah leaf, kedalaman leaf terdalam)
             if node['is_leaf']:
-                return {'nodes': 1, 'leaves': 1, 'depth': node['depth']}
+                return 1, node['depth']
+            daun_kiri, dalam_kiri = hitung(node['left'])
+            daun_kanan, dalam_kanan = hitung(node['right'])
+            return daun_kiri + daun_kanan, max(dalam_kiri, dalam_kanan)
 
-            kiri = hitung(node['left'])
-            kanan = hitung(node['right'])
-
-            return {
-                'nodes': 1 + kiri['nodes'] + kanan['nodes'],
-                'leaves': kiri['leaves'] + kanan['leaves'],
-                'depth': max(kiri['depth'], kanan['depth'])
-            }
-
-        return hitung(self.tree)
+        leaves, depth = hitung(self.tree)
+        return {'nodes': 2 * leaves - 1, 'leaves': leaves, 'depth': depth}
 
 
 # CATATAN:
@@ -485,33 +439,24 @@ print('________________________________________________\n')
 # testing untuk evaluasi akhir pada pertemuan 11.
 
 def stratified_split(dataframe, test_ratio=0.2, seed=42):
-    if not 0 < test_ratio < 1:
-        raise ValueError('Rasio testing harus antara 0 dan 1.')
-
     rng = np.random.default_rng(seed)
-    posisi_train, posisi_test = [], []
     label = dataframe[TARGET].to_numpy()
+    train, test = [], []
 
     for k in np.unique(label):
         posisi = rng.permutation(np.flatnonzero(label == k))
         if len(posisi) < 2:
-            raise ValueError('Setiap kelas memerlukan minimal dua sampel.')
+            raise ValueError('Setiap kelas memerlukan minimal dua baris.')
+        # Minimal satu baris tiap kelas di training maupun testing.
+        n_test = max(1, min(round(len(posisi) * test_ratio), len(posisi) - 1))
+        test += list(posisi[:n_test])
+        train += list(posisi[n_test:])
 
-        n_test = max(1, min(int(round(len(posisi)*test_ratio)), len(posisi)-1))
-        posisi_test.extend(posisi[:n_test])
-        posisi_train.extend(posisi[n_test:])
-
-    return (dataframe.iloc[rng.permutation(posisi_train)].copy(),
-            dataframe.iloc[rng.permutation(posisi_test)].copy())
+    return dataframe.iloc[rng.permutation(train)], dataframe.iloc[rng.permutation(test)]
 
 
 if DATASET_PENUH:
-    try:
-        df = pd.read_csv(CSV_PATH)
-    except FileNotFoundError:
-        raise SystemExit('CSV tidak ditemukan. Letakkan CSV di folder kerja atau gunakan DATASET_PENUH=False.')
-
-    df = df[FITUR + [TARGET]].copy()
+    df = pd.read_csv(CSV_PATH)[FITUR + [TARGET]]
 
     # Data asli telah diperiksa pada pertemuan sebelumnya.
     # Untuk dataset lomba yang kotor, lakukan preprocessing pertemuan 6.
@@ -524,7 +469,6 @@ if DATASET_PENUH:
     df[TARGET] = df[TARGET].astype(int)
     train, test = stratified_split(df, TEST_RATIO, SEED)
 
-    assert len(train.index.intersection(test.index)) == 0
     X_train = train[FITUR].to_numpy(dtype=float)
     y_train = train[TARGET].to_numpy(dtype=int)
     X_test = test[FITUR].to_numpy(dtype=float)

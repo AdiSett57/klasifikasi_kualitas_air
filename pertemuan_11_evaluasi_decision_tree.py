@@ -15,7 +15,7 @@
 # - pertemuan_10_optimasi_decision_tree.py (model from scratch sebelumnya)
 # - dataset_water_quality.csv
 # Jalankan: python pertemuan_11_evaluasi_decision_tree.py
-# Library: NumPy, Pandas, Matplotlib; tanpa Scikit-learn dan internet.
+# Library: NumPy, Pandas, Matplotlib, Seaborn; tanpa Scikit-learn dan internet.
 # Khusus latihan. Jangan membawa file materi, dataset pribadi atau source
 # siap pakai ke lomba; ikuti Do & Don't dan instruksi juri.
 #
@@ -25,9 +25,10 @@
 from pathlib import Path
 import numpy as np
 import pandas as pd
+import pertemuan_10_optimasi_decision_tree as materi10
 
 FOLDER = Path(__file__).resolve().parent
-CSV_PATH = Path('dataset_water_quality.csv')  # path relatif terhadap folder terminal
+CSV_PATH = 'dataset_water_quality.csv'  # path relatif terhadap folder terminal
 TAMPILKAN_JAWABAN = False
 SIMPAN_GRAFIK = True
 TAMPILKAN_GRAFIK = False  # True untuk membuka jendela grafik
@@ -169,28 +170,21 @@ def evaluasi(y_true, y_pred):
 
 
 def laporan_per_kelas(cm):
-    rows = []
-    for label in (0, 1):
-        tp = int(cm[label, label])
-        fp = int(cm[:, label].sum() - tp)
-        fn = int(cm[label, :].sum() - tp)
-        rows.append({
-            'kelas': str(label),
-            'precision': safe_div(tp, tp + fp),
-            'recall': safe_div(tp, tp + fn),
-            'f1': safe_div(2 * tp, 2 * tp + fp + fn),
-            'support': tp + fn,
-        })
-    report = pd.DataFrame(rows).set_index('kelas')
-    kolom_metrik = ['precision', 'recall', 'f1']
-    total = int(report['support'].sum())
-    macro = report[kolom_metrik].mean()
-    weighted = report[kolom_metrik].mul(report['support'], axis=0).sum() / total
-    report.loc['macro avg'] = [*macro, total]
-    report.loc['weighted avg'] = [*weighted, total]
-    report['support'] = report['support'].astype(int)
-    return report
+    # Baris cm = aktual, kolom = prediksi. Diagonal = prediksi benar.
+    benar, support, prediksi = np.diag(cm), cm.sum(axis=1), cm.sum(axis=0)
+    report = pd.DataFrame({
+        'precision': benar / np.maximum(prediksi, 1),  # maximum: hindari bagi 0
+        'recall': benar / np.maximum(support, 1),
+        'f1': 2 * benar / np.maximum(support + prediksi, 1),
+        'support': support,
+    }, index=pd.Index(['0', '1'], name='kelas'))
 
+    kolom = ['precision', 'recall', 'f1']
+    macro = report[kolom].mean()
+    weighted = report[kolom].mul(support, axis=0).sum() / support.sum()
+    report.loc['macro avg'] = [*macro, support.sum()]
+    report.loc['weighted avg'] = [*weighted, support.sum()]
+    return report.astype({'support': int})
 
 # =====================================================================
 # 5. CONTOH HITUNG MANUAL (bukan data testing)
@@ -233,31 +227,24 @@ def contoh_manual():
 
 
 # =====================================================================
-# 6. VISUALISASI CONFUSION MATRIX MENGGUNAKAN MATPLOTLIB
+# 6. VISUALISASI CONFUSION MATRIX MENGGUNAKAN SEABORN
 # =====================================================================
-# imshow() mengubah angka matrix menjadi warna. Tambahkan angka asli,
-# label sumbu, dan colorbar agar grafik jelas dan tidak ambigu.
+# heatmap() mengubah angka matrix menjadi warna dan menulis isi tiap kotak.
 # Simpan grafik sebelum plt.show(), agar file tidak kosong pada backend
-# tertentu. Matplotlib hanya diimpor jika grafik digunakan.
+# tertentu. Matplotlib dan Seaborn hanya diimpor jika grafik digunakan.
 
 
 def plot_confusion_matrix(cm):
     import matplotlib.pyplot as plt
+    import seaborn as sns
 
+    isi = [[f'TN\n{cm[0, 0]}', f'FP\n{cm[0, 1]}'],
+           [f'FN\n{cm[1, 0]}', f'TP\n{cm[1, 1]}']]
     fig, ax = plt.subplots(figsize=(6.4, 5.2))
-    im = ax.imshow(cm, cmap='Blues', vmin=0, vmax=max(1, int(cm.max())))
-    fig.colorbar(im, ax=ax, label='Jumlah sampel')
-    ax.set_xticks([0, 1], labels=['0', '1'])
-    ax.set_yticks([0, 1], labels=['0', '1'])
-    ax.set_xlabel('Kelas prediksi')
-    ax.set_ylabel('Kelas aktual')
-    ax.set_title('Confusion Matrix — Decision Tree (Testing)')
-    nama = [['TN', 'FP'], ['FN', 'TP']]
-    for i in range(2):
-        for j in range(2):
-            warna = 'white' if cm[i, j] > cm.max()/2 else 'black'
-            ax.text(j, i, f'{nama[i][j]}\n{cm[i,j]}', ha='center', va='center',
-                    color=warna, fontsize=16, fontweight='bold')
+    sns.heatmap(cm, annot=isi, fmt='', cmap='Blues', vmin=0, ax=ax,
+                annot_kws={'size': 16, 'weight': 'bold'}, cbar_kws={'label': 'Jumlah sampel'})
+    ax.set(xlabel='Kelas prediksi', ylabel='Kelas aktual',
+           title='Confusion Matrix — Decision Tree (Testing)')
     fig.tight_layout()
     if SIMPAN_GRAFIK:
         path = FOLDER / 'confusion_matrix_testing.png'
@@ -266,7 +253,6 @@ def plot_confusion_matrix(cm):
     if TAMPILKAN_GRAFIK:
         plt.show()
     plt.close(fig)
-
 
 # =====================================================================
 # 7. EVALUASI AKHIR DATASET WATER QUALITY
@@ -279,16 +265,9 @@ def plot_confusion_matrix(cm):
 
 
 def main():
-    try:
-        import pertemuan_10_optimasi_decision_tree as materi10
-    except ModuleNotFoundError as exc:
-        if exc.name != 'pertemuan_10_optimasi_decision_tree':
-            raise
-        raise SystemExit('Letakkan file pertemuan 10 di folder yang sama dengan materi ini.') from exc
-
     contoh_manual()
     print('\n========== FASE 1: REPRODUKSI SELEKSI VALIDATION ==========')
-    materi10.CSV_PATH = str(CSV_PATH)
+    materi10.CSV_PATH = CSV_PATH
     materi10.SIMPAN_HASIL_GRID = False
     # Default pertemuan 10: metrik optimasi F1 kelas 1. Jangan diganti
     # berdasarkan hasil testing. Jika juri menetapkan lain, tentukan sejak awal.
@@ -304,16 +283,7 @@ def main():
     print('Jumlah data test:', len(y_test))
     y_pred = model.predict(X_test)  # prediksi data test SETELAH model dikunci
     hasil = evaluasi(y_test, y_pred)
-    assert hasil['matrix'].sum() == len(y_test)
     tampilkan_evaluasi(hasil)
-
-    # Konsistensi perhitungan dengan metrik yang digunakan saat tuning.
-    # Fungsi metrics menerima prediksi yang sudah ada, bukan melatih model.
-    cek = materi10.metrics(y_test, y_pred)
-    report = laporan_per_kelas(hasil['matrix'])
-    for key in ('accuracy', 'precision', 'recall', 'f1'):
-        assert np.isclose(hasil[key], cek[key])
-    assert np.isclose(report.loc['macro avg', 'f1'], cek['f1_macro'])
 
     # Bandingkan dengan tebakan kelas mayoritas TRAINING yang ditentukan
     # tanpa melihat testing. Ini pembanding tetap, bukan kandidat tuning.
@@ -337,13 +307,10 @@ def main():
     # ditelusuri, tetapi jangan gunakan testing untuk tuning susulan.
     prediksi = test.copy()
     prediksi['Prediksi'] = y_pred
-    prediksi['Jenis'] = np.where(y_pred == y_test,
-                                np.where(y_test == 1, 'TP', 'TN'),
-                                np.where(y_test == 1, 'FN', 'FP'))
+    prediksi['Jenis'] = np.array([['TN', 'FP'], ['FN', 'TP']])[y_test, y_pred]  # [aktual, prediksi]
     salah = prediksi[prediksi['Prediksi'] != prediksi[materi10.TARGET]]
     print('\nContoh maksimum 8 prediksi salah (indeks dataset setelah pembersihan):')
     print(salah.head(8).to_string())
-    assert len(salah) == hasil['FP'] + hasil['FN']
     if SIMPAN_PREDIKSI:
         path = FOLDER / 'hasil_prediksi_testing.csv'
         prediksi.to_csv(path, index=True, index_label='Index_Data')
@@ -351,9 +318,7 @@ def main():
     if SIMPAN_GRAFIK or TAMPILKAN_GRAFIK:
         plot_confusion_matrix(hasil['matrix'])
 
-    return {'hasil10': hasil10, 'hasil': hasil, 'report': report,
-            'y_test': y_test, 'y_pred': y_pred, 'prediksi': prediksi,
-            'pembanding': pembanding}
+    return {'hasil10': hasil10, 'hasil': hasil}
 
 
 # =====================================================================

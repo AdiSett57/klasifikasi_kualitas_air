@@ -196,22 +196,12 @@ print('________________________________________________\n')
 #   H_split  = 2/5*0 + 3/5*0.918296 = 0.550978
 #   IG       = 0.970951 - 0.550978 = 0.419973
 
-def fungsi_impurity(kriteria):
-    if kriteria == 'gini':
-        return gini
-    if kriteria == 'entropy':
-        return entropy
-    raise ValueError("Kriteria harus 'gini' atau 'entropy'.")
+IMPURITY = {'gini': gini, 'entropy': entropy}  # pilih rumus lewat namanya
 
 
 def skor_split(label, mask, kriteria='gini'):
     # Boolean mask True = cabang kiri, False = cabang kanan.
-    label = np.asarray(label)
-    mask = np.asarray(mask, dtype=bool)
-    if label.ndim != 1 or mask.shape != label.shape:
-        raise ValueError('Label dan mask harus satu dimensi dengan panjang sama.')
-
-    impurity = fungsi_impurity(kriteria)
+    impurity = IMPURITY[kriteria]
     kiri = label[mask]
     kanan = label[~mask]
 
@@ -333,45 +323,23 @@ print('________________________________________________\n')
 #
 # Data hasil setiap kandidat disimpan untuk tujuan pembelajaran.
 # Dalam implementasi tree lengkap kita tidak perlu menyimpan seluruh tabel.
-# Pemecahan seri: jika gain sama dalam toleransi EPS, pilih kandidat pertama
-# berdasarkan urutan kolom dan threshold naik (deterministik).
-
-KOLOM_SKOR = [
-    'fitur_index', 'threshold', 'n_kiri', 'n_kanan', 'impurity_parent',
-    'impurity_kiri', 'impurity_kanan', 'weighted_impurity', 'gain'
-]
+# Pemecahan seri: jika gain sama (dibulatkan 12 desimal), max() mengambil kandidat
+# pertama menurut urutan kolom dan threshold naik (deterministik).
 
 def cari_best_split(X_node, y_node, kriteria='gini'):
-    X_node = np.asarray(X_node, dtype=float)
-    y_node = np.asarray(y_node)
-    impurity = fungsi_impurity(kriteria)
+    # Node murni tidak perlu dipecah.
+    if len(np.unique(y_node)) < 2:
+        return None, pd.DataFrame()
 
-    if X_node.ndim != 2 or y_node.ndim != 1 or len(X_node) != len(y_node):
-        raise ValueError('X harus 2D, y harus 1D dan jumlah sampelnya sama.')
-    if not np.isfinite(X_node).all() or not np.isfinite(y_node).all():
-        raise ValueError('Bersihkan missing value dan infinity dahulu.')
-
-    # Node kosong, terlalu kecil, atau murni tidak perlu dipecah.
-    if len(y_node) < 2 or impurity(y_node) <= EPS:
-        return None, pd.DataFrame(columns=KOLOM_SKOR)
-
-    terbaik = None
-    semua_skor = []
-
+    semua = []
     for j in range(X_node.shape[1]):
         for threshold in kandidat_threshold(X_node[:, j]):
-            mask_node = X_node[:, j] <= threshold
-            skor = skor_split(y_node, mask_node, kriteria)
-            if skor is None:
-                continue
+            skor = skor_split(y_node, X_node[:, j] <= threshold, kriteria)
+            if skor is not None:
+                semua.append({'fitur_index': j, 'threshold': float(threshold), **skor})
 
-            kandidat = {'fitur_index': j, 'threshold': float(threshold), **skor}
-            semua_skor.append(kandidat)
-
-            if terbaik is None or kandidat['gain'] > terbaik['gain'] + EPS:
-                terbaik = kandidat
-
-    return terbaik, pd.DataFrame(semua_skor, columns=KOLOM_SKOR)
+    terbaik = max(semua, key=lambda k: round(k['gain'], 12), default=None)
+    return terbaik, pd.DataFrame(semua)
 
 
 def tampil_best(best, nama_fitur):
@@ -467,32 +435,24 @@ print('________________________________________________\n')
 # kotor pada CSV baru, lakukan preprocessing pertemuan 6.
 
 def stratified_split(dataframe, test_ratio=0.2, seed=42):
-    if not 0 < test_ratio < 1:
-        raise ValueError('Rasio testing harus di antara 0 dan 1.')
-
     rng = np.random.default_rng(seed)
-    posisi_train, posisi_test = [], []
     label = dataframe[TARGET].to_numpy()
+    train, test = [], []
 
     for kelas in np.unique(label):
         posisi = rng.permutation(np.flatnonzero(label == kelas))
         if len(posisi) < 2:
-            raise ValueError(f'Kelas {kelas} terlalu sedikit untuk split.')
-        n_test = max(1, min(int(round(len(posisi)*test_ratio)), len(posisi)-1))
-        posisi_test.extend(posisi[:n_test])
-        posisi_train.extend(posisi[n_test:])
+            raise ValueError('Setiap kelas memerlukan minimal dua baris.')
+        # Minimal satu baris tiap kelas di training maupun testing.
+        n_test = max(1, min(round(len(posisi) * test_ratio), len(posisi) - 1))
+        test += list(posisi[:n_test])
+        train += list(posisi[n_test:])
 
-    return (dataframe.iloc[rng.permutation(posisi_train)].copy(),
-            dataframe.iloc[rng.permutation(posisi_test)].copy())
+    return dataframe.iloc[rng.permutation(train)], dataframe.iloc[rng.permutation(test)]
 
 
 if DATASET_PENUH:
-    try:
-        df = pd.read_csv(CSV_PATH)
-    except FileNotFoundError:
-        raise SystemExit('CSV tidak ditemukan. Letakkan CSV di folder kerja atau set DATASET_PENUH=False.')
-
-    df = df[FITUR + [TARGET]].copy()
+    df = pd.read_csv(CSV_PATH)[FITUR + [TARGET]]
     if not np.isfinite(df.to_numpy(dtype=float)).all():
         raise ValueError('Dataset mengandung missing/infinity; lakukan preprocessing dulu.')
     if set(df[TARGET].unique()) != {0, 1}:
@@ -501,7 +461,6 @@ if DATASET_PENUH:
     df[TARGET] = df[TARGET].astype(int)
 
     train, test = stratified_split(df, TEST_RATIO, SEED)
-    assert not len(train.index.intersection(test.index))
     X_train = train[FITUR].to_numpy(dtype=float)
     y_train = train[TARGET].to_numpy(dtype=int)
 

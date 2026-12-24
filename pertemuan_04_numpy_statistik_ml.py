@@ -244,12 +244,13 @@ def minmax_fit(X_train):
     rentang = np.where(rentang == 0, 1.0, rentang)
     return minimum, rentang
 
-def minmax_transform(X_data, minimum, rentang):
-    return (X_data - minimum) / rentang
+# Transform Min-Max dan Z-Score sama bentuknya: (x - pusat) / pembagi.
+def transform(X_data, pusat, pembagi):
+    return (X_data - pusat) / pembagi
 
 min_train, range_train = minmax_fit(X_train)
-X_train_norm = minmax_transform(X_train, min_train, range_train)
-X_test_norm = minmax_transform(X_test, min_train, range_train)
+X_train_norm = transform(X_train, min_train, range_train)
+X_test_norm = transform(X_test, min_train, range_train)
 
 print('7. Min-Max Normalization')
 print('Minimum training:', min_train)
@@ -279,12 +280,9 @@ def standard_fit(X_train):
     std = np.where(std == 0, 1.0, std)  # cegah pembagian nol pada fitur konstan
     return mean, std
 
-def standard_transform(X_data, mean, std):
-    return (X_data - mean) / std
-
 mean_train, std_train = standard_fit(X_train)
-X_train_std = standard_transform(X_train, mean_train, std_train)
-X_test_std = standard_transform(X_test, mean_train, std_train)
+X_train_std = transform(X_train, mean_train, std_train)
+X_test_std = transform(X_test, mean_train, std_train)
 
 print('8. Z-Score Standardization')
 print('Mean training:', mean_train)
@@ -371,10 +369,7 @@ def gini_gain(label_parent, mask):
     kiri = label_parent[mask]
     kanan = label_parent[~mask]
 
-    # Split tidak valid jika salah satu cabang kosong.
-    if len(kiri) == 0 or len(kanan) == 0:
-        return 0.0
-
+    # Cabang kosong berbobot 0, sehingga gain split seperti itu otomatis 0.
     n = len(label_parent)
     gini_tertimbang = (len(kiri) / n * gini(kiri)
                        + len(kanan) / n * gini(kanan))
@@ -479,16 +474,16 @@ if TAMPILKAN_JAWABAN:
 
     # 6. Fit sekali dari training, transform kedua subset.
     minimum, rentang = minmax_fit(X_train_latih)
-    train_norm = minmax_transform(X_train_latih, minimum, rentang)
-    test_norm = minmax_transform(X_test_latih, minimum, rentang)
+    train_norm = transform(X_train_latih, minimum, rentang)
+    test_norm = transform(X_test_latih, minimum, rentang)
     print('6. Training Min-Max:\n', train_norm)
     print('   Testing Min-Max:\n', test_norm)
     print('\n')
 
     # 7. Standardisasi berdasarkan mean dan std training.
     mean, std = standard_fit(X_train_latih)
-    train_std = standard_transform(X_train_latih, mean, std)
-    test_std = standard_transform(X_test_latih, mean, std)
+    train_std = transform(X_train_latih, mean, std)
+    test_std = transform(X_test_latih, mean, std)
     print('7. Training Z-Score:\n', train_std)
     print('   Testing Z-Score:\n', test_std)
     print('   Mean training:', np.mean(train_std, axis=0))
@@ -517,16 +512,10 @@ if TAMPILKAN_JAWABAN:
         ('DO <= 6.21', X[:, 2] <= 6.21),
         ('pH <= 8', X[:, 0] <= 8)
     ]
-    skor = []
-    for nama, mask in kandidat:
-        if np.any(mask) and np.any(~mask):
-            gain = gini_gain(y, mask)
-            skor.append((nama, gain))
-            print('10.', nama, '| Gini gain:', gain)
-
-    if skor:  # pilih gain terbesar dari kandidat valid saja
-        terbaik = max(skor, key=lambda item: item[1])
-        print('    Split terbaik dari 3 kandidat:', terbaik)
+    skor = [(nama, gini_gain(y, mask)) for nama, mask in kandidat]
+    for nama, gain in skor:
+        print('10.', nama, '| Gini gain:', gain)
+    print('    Split terbaik dari 3 kandidat:', max(skor, key=lambda item: item[1]))
     # DO <= 6.21 menghasilkan dua cabang murni pada contoh (gain 0.48).
     # Hasil ini tidak menjamin threshold tersebut optimal pada 750 data asli.
 

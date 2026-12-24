@@ -73,15 +73,8 @@ print('\n')
 # 4. Function
 # Sekarang kita membuat fungsi untuk membagi dataset berdasarkan suatu kondisi.
 def split_data(data, kolom, threshold):  # data = dataset, kolom = index fitur yang dicek, threshold = batas pemisah
-    kiri = []  # wadah untuk baris yang nilainya <= threshold
-    kanan = []  # wadah untuk baris yang nilainya > threshold
-
-    for row in data:  # periksa baris satu per satu
-        if row[kolom] <= threshold:  # jika nilai fitur pada kolom tersebut kurang dari/sama dengan threshold
-            kiri.append(row)  # masukkan baris ke kelompok kiri
-        else:  # jika tidak (nilainya lebih besar)
-            kanan.append(row)  # masukkan baris ke kelompok kanan
-
+    kiri = [row for row in data if row[kolom] <= threshold]  # baris dengan nilai <= threshold
+    kanan = [row for row in data if row[kolom] > threshold]  # baris dengan nilai > threshold
     return kiri, kanan  # kembalikan dua list sekaligus (sebagai tuple)
 
 kiri, kanan = split_data(data, 2, 6)  # bagi data berdasarkan kolom index 2 (DO) dengan threshold 6; hasil di-unpack ke kiri & kanan
@@ -99,7 +92,7 @@ def hitung_mundur(n):
     hitung_mundur(n - 1)
 
 print('hitung_mundur(3) memanggil hitung_mundur(2), lalu hitung_mundur(1), lalu hitung_mundur(0) yang berhenti karena base case terpenuhi.')
-print(hitung_mundur(3))
+hitung_mundur(3)
 print('________________________________________________')
 # Dalam recursion, wajib memahami dua bagian:
 # - Base case: kondisi penghentian.
